@@ -434,6 +434,9 @@ extension EspressUSettingsView {
                                           values.string(EspressUAppearance.storageKey, "system") { _ in
                                               EspressUAppearance.applyToWindows()
                                           })),
+            SettingsItem(id: "sys.intro", title: loc("Play the launch intro"),
+                         detail: loc("The short animation shown when EspressU opens."),
+                         control: .toggle(values.bool("espressu.showLaunchIntro", true))),
         ]
 
         let language: [SettingsItem] = [
