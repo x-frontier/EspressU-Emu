@@ -83,6 +83,8 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
     @State private var showingSearch = false
     @State private var showingAdd = false
     @State private var showingJIT = false
+    @State private var showingNews = false
+    @ObservedObject private var news = EspressUNewsStore.shared
     @StateObject private var jitPanel = EspressUJITPanelModel()
     @State private var optionsGameId: String?
     @State private var optionsFocus = 0
@@ -262,7 +264,8 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
                         EspressUSwitchDock(items: barItems, compact: isPhone,
                                            focusedIndex: pad.showsFocus ? barFocus : nil,
                                            badgedIndex: (JITStatus.isActive && vpn.isConnected && jitPanel.enabled)
-                                               ? barItems.firstIndex(where: { $0.systemImage == "bolt.fill" }) : nil)
+                                               ? barItems.firstIndex(where: { $0.systemImage == "bolt.fill" }) : nil,
+                                           newsUnread: news.hasUnread)
                     } else {
                         EspressUMenuBar(items: barItems, compact: isPhone, focusedIndex: pad.showsFocus ? barFocus : nil)
                     }
@@ -352,6 +355,11 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showingAdd)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: optionsGameId)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showingJIT)
+        .sheet(isPresented: $showingNews) {
+            EspressUNewsView()
+                .preferredColorScheme(EspressUAppearance.colorScheme)
+        }
+        .task { await news.refresh() }
         .animation(isPhone ? .spring(response: 0.5, dampingFraction: 0.9) : .easeInOut(duration: 0.2), value: showingSearch)
         .onValueChange(of: games.map(\.id)) { ids in
             if let selectedId, !ids.contains(selectedId) { self.selectedId = nil }
@@ -984,6 +992,11 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
                 showingSearch.toggle()
                 if !showingSearch { searchText = "" }
             },
+            .init(title: loc("News"), systemImage: "newspaper.fill",
+                  tint: EspressUHome.switchLayout ? Color(UIColor.systemRed) : EspressUTheme.brownDark, isOn: false) {
+                showingAdd = false
+                showingNews = true
+            },
             .init(title: !jitPanel.enabled ? loc("No JIT") : (jitOn ? loc("JIT on") : loc("JIT")), systemImage: "bolt.fill",
                   tint: jitOn && jitPanel.enabled ? Color(UIColor.systemGreen) : EspressUTheme.brownMid, isOn: showingJIT) {
                 showingAdd = false
@@ -1458,6 +1471,7 @@ struct EspressUSwitchDock: View {
     let compact: Bool
     var focusedIndex: Int? = nil
     var badgedIndex: Int? = nil
+    var newsUnread: Bool = false
 
     private var size: CGFloat { compact ? 52 : 60 }
 
@@ -1480,6 +1494,11 @@ struct EspressUSwitchDock: View {
                             if badgedIndex == index {
                                 Circle()
                                     .fill(Color(UIColor.systemGreen))
+                                    .frame(width: 11, height: 11)
+                                    .offset(x: -3, y: 3)
+                            } else if newsUnread && items[index].systemImage == "newspaper.fill" {
+                                Circle()
+                                    .fill(Color(UIColor.systemRed))
                                     .frame(width: 11, height: 11)
                                     .offset(x: -3, y: 3)
                             }
