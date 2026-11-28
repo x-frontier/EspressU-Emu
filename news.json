@@ -1,6 +1,12 @@
 {
   "items": [
     {
+      "id": "2026-11-28-euplus",
+      "date": "28 Nov 2026",
+      "title": "EspressU+",
+      "body": "EspressU+ is not made by the developers of the original EspressU Emulator. This is just a random thing I made because I was bored. It attempts to add a Switch-like UI."
+    },
+    {
       "id": "2026-11-28",
       "date": "28 Nov 2026",
       "title": "Welcome to EspressU news",
