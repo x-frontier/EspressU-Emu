@@ -1578,7 +1578,8 @@ struct EmulatorViewOptimized: View {
                     }
                     cemu_bridge_release_all_buttons()
                 },
-                emulatedDevices: { showEmulatedDevices = true }
+                emulatedDevices: { showEmulatedDevices = true },
+                notify: { gameManager.showLaunchNotice($0) }
             )
         )
     }

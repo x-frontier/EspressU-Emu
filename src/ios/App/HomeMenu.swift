@@ -7,6 +7,7 @@ enum HomeMenuDestination: String, CaseIterable, Identifiable {
     case touchControls
     case moveControls
     case scanAmiibo
+    case screenshot
     case emulatedDevices
     case recentreAim
     case quit
@@ -27,6 +28,7 @@ enum HomeMenuDestination: String, CaseIterable, Identifiable {
         case .moveControls: return loc("Move controls")
         case .emulatedDevices: return loc("Emulated devices")
         case .scanAmiibo: return loc("Scan amiibo")
+        case .screenshot: return loc("Take screenshot")
         case .recentreAim: return loc("Recentre aim")
         case .quit: return loc("Quit game")
         }
@@ -40,6 +42,7 @@ enum HomeMenuDestination: String, CaseIterable, Identifiable {
         case .moveControls: return "arrow.up.and.down.and.arrow.left.and.right"
         case .emulatedDevices: return "externaldrive.connected.to.line.below"
         case .scanAmiibo: return "wave.3.right"
+        case .screenshot: return "camera.fill"
         case .recentreAim: return "scope"
         case .quit: return "xmark.circle"
         }
@@ -53,6 +56,7 @@ enum HomeMenuDestination: String, CaseIterable, Identifiable {
         case .moveControls: return loc("Closes the menu and lets you drag the on-screen controls.")
         case .emulatedDevices: return loc("Opens the figure portals that are turned on in Settings.")
         case .scanAmiibo: return loc("Opens a list of amiibo files to scan. The game has to be asking for an amiibo.")
+        case .screenshot: return loc("Saves a picture of the game to the Album, then carries on.")
         case .recentreAim: return loc("Takes the way you are holding the device now as straight ahead, then goes back to the game.")
         case .quit: return loc("Asks before leaving the game.")
         }
@@ -118,6 +122,7 @@ struct HomeMenuActions {
     let scanAmiibo: () -> Void
     let toggleTouchControls: () -> Void
     let emulatedDevices: () -> Void
+    let notify: (String) -> Void
 }
 
 private struct HomeMenuRow: Identifiable {
@@ -296,6 +301,12 @@ struct HomeMenuOverlay: View {
         case .moveControls: return make(actions.moveControls)
         case .emulatedDevices: return offersEmulatedDevices ? make(actions.emulatedDevices) : nil
         case .scanAmiibo: return make(actions.scanAmiibo)
+        case .screenshot:
+            return make {
+                let saved = EspressUScreenshots.shared.captureGame(named: gameName)
+                actions.resume()
+                actions.notify(saved ? loc("Screenshot saved to Album") : loc("Couldn't take a screenshot"))
+            }
         case .recentreAim:
             return make {
                 cemu_bridge_motion_recenter()

@@ -84,6 +84,7 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
     @State private var showingAdd = false
     @State private var showingJIT = false
     @State private var showingNews = false
+    @State private var showingAlbum = false
     @ObservedObject private var news = EspressUNewsStore.shared
     @StateObject private var jitPanel = EspressUJITPanelModel()
     @State private var optionsGameId: String?
@@ -355,9 +356,12 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showingAdd)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: optionsGameId)
         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showingJIT)
-        .sheet(isPresented: $showingNews) {
-            EspressUNewsView()
-                .preferredColorScheme(EspressUAppearance.colorScheme)
+        .sheet(isPresented: Binding(get: { showingNews || showingAlbum },
+                                    set: { if !$0 { showingNews = false; showingAlbum = false } })) {
+            Group {
+                if showingAlbum { EspressUAlbumView() } else { EspressUNewsView() }
+            }
+            .preferredColorScheme(EspressUAppearance.colorScheme)
         }
         .task { await news.refresh() }
         .animation(isPhone ? .spring(response: 0.5, dampingFraction: 0.9) : .easeInOut(duration: 0.2), value: showingSearch)
@@ -992,6 +996,11 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
                 showingSearch.toggle()
                 if !showingSearch { searchText = "" }
             },
+            .init(title: loc("Album"), systemImage: "photo.on.rectangle.angled",
+                  tint: EspressUHome.switchLayout ? Color(UIColor.systemBlue) : EspressUTheme.brownDark, isOn: false) {
+                showingAdd = false
+                showingAlbum = true
+            },
             .init(title: loc("News"), systemImage: "newspaper.fill",
                   tint: EspressUHome.switchLayout ? Color(UIColor.systemRed) : EspressUTheme.brownDark, isOn: false) {
                 showingAdd = false
@@ -1473,10 +1482,10 @@ struct EspressUSwitchDock: View {
     var badgedIndex: Int? = nil
     var newsUnread: Bool = false
 
-    private var size: CGFloat { compact ? 52 : 60 }
+    private var size: CGFloat { compact ? 46 : 60 }
 
     var body: some View {
-        HStack(spacing: compact ? 14 : 24) {
+        HStack(spacing: compact ? 10 : 24) {
             ForEach(items.indices, id: \.self) { index in
                 let focused = focusedIndex == index
                 let lit = focused || items[index].isOn
@@ -1485,7 +1494,7 @@ struct EspressUSwitchDock: View {
                     items[index].action()
                 } label: {
                     Image(systemName: items[index].systemImage)
-                        .font(.system(size: compact ? 21 : 24, weight: .semibold))
+                        .font(.system(size: compact ? 19 : 24, weight: .semibold))
                         .foregroundColor(items[index].tint)
                         .frame(width: size, height: size)
                         .background(Circle().fill(Color(light: "#FFFFFF", dark: "#5E5E60")))
