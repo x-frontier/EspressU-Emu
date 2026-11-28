@@ -10,6 +10,13 @@ enum EspressUHome {
     static var isEnabled: Bool {
         UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true
     }
+
+    /// Single row of square tiles (console-style home). Set the default to false for the old layouts.
+    static let switchLayoutKey = "espressu.home.switchLayout"
+
+    static var switchLayout: Bool {
+        UserDefaults.standard.object(forKey: switchLayoutKey) as? Bool ?? true
+    }
 }
 
 struct EspressUHomeActions {
@@ -414,7 +421,9 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
             Spacer()
         } else {
             GeometryReader { geo in
-                if isPhone {
+                if EspressUHome.switchLayout {
+                    switchShelf(in: geo.size)
+                } else if isPhone {
                     phoneGrid(in: geo.size)
                 } else {
                     carousel(in: geo.size)
@@ -553,6 +562,115 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
         }
         .frame(width: size.width, height: size.height - reserve, alignment: .center)
         .animation(.spring(response: 0.34, dampingFraction: 0.78), value: center)
+    }
+
+    /// Console-style home: one row of square tiles, the active tile outlined and raised, with its
+    /// title and a Start button underneath. Tap selects, tap again starts, long press opens the menu.
+    private func switchShelf(in size: CGSize) -> some View {
+        let tile: CGFloat = isPhone ? 116 : 164
+        let spacing: CGFloat = isPhone ? 12 : 18
+        let reserve: CGFloat = isPhone ? 104 : 124
+        let activeId = selectedId ?? centerId ?? games.first?.id
+        let activeIndex = games.firstIndex { $0.id == activeId } ?? 0
+        let game = games[min(activeIndex, games.count - 1)]
+
+        return VStack(alignment: .leading, spacing: 16) {
+            Spacer(minLength: 0)
+            ScrollViewReader { scroller in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(spacing: spacing) {
+                        ForEach(games, id: \.id) { item in
+                            let isActive = activeId == item.id
+                            Button {
+                                if isActive {
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                    actions.play(item)
+                                } else {
+                                    EspressUHaptics.select()
+                                    withAnimation(.snappy(duration: 0.25)) {
+                                        centerId = item.id
+                                        selectedId = item.id
+                                    }
+                                }
+                            } label: {
+                                EspressUCover(game: item, radius: 8)
+                                    .frame(width: tile, height: tile)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                            .strokeBorder(EspressUTheme.pixelBlue, lineWidth: 4)
+                                            .opacity(isActive ? 1 : 0))
+                                    .scaleEffect(isActive ? 1.08 : 1)
+                                    .shadow(color: EspressUTheme.shadow.opacity(isActive ? 0.22 : 0.08),
+                                            radius: isActive ? 14 : 5, y: isActive ? 8 : 3)
+                                    .padding(10)
+                            }
+                            .buttonStyle(EspressUPressStyle())
+                            .controllerFocusRing(pad.showsFocus && activeId == item.id && barFocus == nil,
+                                                 shape: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .id(item.id)
+                            .contextMenu {
+                                Button { actions.play(item) } label: { Label("Start", systemImage: "play.fill") }
+                                Button { actions.toggleFavorite(item) } label: {
+                                    Label(item.isFavorite ? loc("Remove from favourites") : loc("Add to favourites"),
+                                          systemImage: item.isFavorite ? "heart.slash" : "heart")
+                                }
+                                Button { openOptions(item) } label: { Label("More options", systemImage: "ellipsis.circle") }
+                            }
+                            .accessibilityLabel(loc(item.cardName.name))
+                            .accessibilityHint(isActive ? loc("Starts the game.") : loc("Selects the game. Tap again to start."))
+                        }
+                    }
+                    .padding(.horizontal, (isPhone ? 16 : 40) - 10)
+                }
+                .frame(height: tile + 20)
+                .onValueChange(of: selectedId) { id in
+                    guard let id else { return }
+                    withAnimation(.easeInOut(duration: 0.25)) { scroller.scrollTo(id, anchor: .center) }
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(loc(game.cardName.name))
+                        .font(isPhone ? .title2.bold() : .title.bold())
+                        .foregroundColor(EspressUTheme.brownDarkest)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Text("\(activeIndex + 1) of \(games.count)" + (game.region.map { "  ·  \($0)" } ?? ""))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(EspressUTheme.brownMid)
+                        .monospacedDigit()
+                }
+                HStack(spacing: 12) {
+                    Button { actions.play(game) } label: {
+                        Text("Start")
+                            .font(.body.weight(.semibold))
+                            .foregroundColor(EspressUTheme.onCremaTop)
+                            .padding(.horizontal, 34)
+                            .frame(height: 46)
+                            .background(EspressUTheme.cremaTopGradient, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Button { actions.toggleFavorite(game) } label: {
+                        sideButtonLabel(symbol: game.isFavorite ? "heart.fill" : "heart",
+                                        tint: game.isFavorite ? EspressUTheme.alertText : EspressUTheme.brownDark,
+                                        hint: pad.selectSymbol)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(game.isFavorite ? loc("Remove from favourites") : loc("Add to favourites"))
+                    Button { openOptions(game) } label: {
+                        sideButtonLabel(symbol: "ellipsis", tint: EspressUTheme.brownDark, hint: pad.menuSymbol, hintTrailing: true)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(locf("More options for %@", game.cardName.name))
+                }
+            }
+            .padding(.horizontal, isPhone ? 16 : 40)
+            .animation(nil, value: activeId)
+
+            Spacer(minLength: 0)
+        }
+        .frame(width: size.width, height: size.height - reserve, alignment: .leading)
     }
 
     /// The carousel needs more width than a phone has, so phones get a plain two-column grid.
