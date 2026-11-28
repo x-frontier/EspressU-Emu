@@ -1,5 +1,12 @@
+
 {
   "items": [
+    {
+      "id": "2026-11-28-testing",
+      "date": "28 Nov 2026",
+      "title": "Temporary Testing Delay",
+      "body": "I will be unable to install and test EspressU until December 12th, 2026. Development will continue during this period, and new features will still be added. However, because I cannot currently test the app on my device, some bugs may go unnoticed or remain unfixed until testing becomes available again. Thank you for your patience!"
+    },
     {
       "id": "2026-11-28-euplus",
       "date": "28 Nov 2026",
@@ -9,7 +16,7 @@
     {
       "id": "2026-11-28",
       "date": "28 Nov 2026",
-      "title": "Welcome to EspressU news",
+      "title": "Welcome to EspressU+ news",
       "body": "News from the developer shows up here. Pull down to refresh."
     }
   ]
