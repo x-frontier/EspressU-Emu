@@ -1,0 +1,60 @@
+name: Build iOS IPA
+
+# Put this file at .github/workflows/build-ios.yml in your fork.
+# DRAFT: it follows the README's build steps. I haven't seen the repo's ci/ folder,
+# so check it against what's there and fix anything that fails.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install tools
+        run: |
+          brew install cmake ninja xcodegen pkg-config autoconf automake libtool
+          xcodebuild -downloadComponent MetalToolchain
+
+      - name: Build StikJIT
+        run: ci/build-stikjit.sh
+
+      - name: Configure Cemu framework
+        run: |
+          cmake -S . -B build-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DVCPKG_TARGET_TRIPLET=arm64-ios \
+            -DBUILD_HEADLESS_DYLIB=ON -DCMAKE_MACOSX_BUNDLE=OFF -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build Cemu framework
+        run: |
+          cmake --build build-ios --target CemuBin
+          mkdir -p build-ios/out
+          rm -rf build-ios/out/Cemu.framework
+          cp -R build-ios/src/Cemu.framework build-ios/out/
+
+      - name: Build app (unsigned)
+        run: |
+          cd src/ios
+          xcodegen generate
+          xcodebuild -project EspressU.xcodeproj -scheme EspressU -sdk iphoneos \
+            -configuration Release -derivedDataPath ../../build-xcode \
+            CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package IPA
+        run: |
+          mkdir -p ipa/Payload
+          cp -R build-xcode/Build/Products/Release-iphoneos/EspressU.app ipa/Payload/
+          cd ipa && zip -qry ../EspressU.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EspressU-ipa
+          path: EspressU.ipa
