@@ -1662,12 +1662,23 @@ struct EspressUCover: View {
     let game: GameMetadata
     let radius: CGFloat
 
+    @AppStorage(EspressUIconStyle.key) private var styleRaw = EspressUIconStyle.boxArt.rawValue
+    @State private var gameIconPath: String?
+
+    private var style: EspressUIconStyle { EspressUIconStyle(rawValue: styleRaw) ?? .boxArt }
+
     var body: some View {
         ZStack {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(EspressUTheme.cremaTopGradient)
-            if let path = game.coverPath {
-                CoverImage(path: path, fill: true)
+            if style == .gameIcon, let icon = gameIconPath {
+                CoverImage(path: icon, fill: true)
+            } else if let path = game.coverPath {
+                if style == .squareBoxArt {
+                    TopCroppedCover(path: path)
+                } else {
+                    CoverImage(path: path, fill: true)
+                }
             } else {
                 Image(systemName: "gamecontroller.fill")
                     .font(.system(size: 28))
@@ -1675,6 +1686,57 @@ struct EspressUCover: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .task(id: "\(game.id)|\(styleRaw)") { await loadGameIcon() }
+    }
+
+    /// The icon every Wii U game carries in its own files (meta/iconTex.tga). It only exists for games
+    /// kept as a folder, and is cached next to the covers the first time it is needed.
+    private func loadGameIcon() async {
+        guard style == .gameIcon else {
+            gameIconPath = nil
+            return
+        }
+        guard let roms = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("Roms") else { return }
+        let id = game.id
+        let dump = game.dumpDirectoryPath
+        let external = game.isExternal
+        gameIconPath = await Task.detached(priority: .utility) { () -> String? in
+            if let cached = WiiUIcon.existingCachedIconPath(for: id, in: roms) { return cached }
+            guard !external, let dump else { return nil }
+            return WiiUIcon.cachedIconPath(for: id, dump: URL(fileURLWithPath: dump), in: roms)
+        }.value
+    }
+}
+
+/// Box art cropped to a square that keeps the top of the picture, where the title usually is.
+private struct TopCroppedCover: View {
+    let path: String
+    @State private var loaded: UIImage?
+
+    var body: some View {
+        GeometryReader { geo in
+            let px = CoverImageLoader.targetPixels(forPoints: geo.size)
+            Group {
+                if let image = CoverImageLoader.cached(path: path, maxPixel: px) ?? loaded {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                        .clipped()
+                } else {
+                    Color.clear
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+            .task(id: "\(path)|\(px)") {
+                guard CoverImageLoader.cached(path: path, maxPixel: px) == nil else { return }
+                let source = path
+                loaded = await Task.detached(priority: .utility) {
+                    CoverImageLoader.decode(path: source, maxPixel: px)
+                }.value
+            }
+        }
     }
 }
 

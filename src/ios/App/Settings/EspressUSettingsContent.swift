@@ -157,6 +157,10 @@ extension EspressUSettingsView {
                                                              FullSpeedRenders.applyToBridge()
                                                          })))
         }
+        picture.append(SettingsItem(id: "gfx.icons", title: loc("Home screen icons"),
+                                    detail: EspressUIconStyle.current.summary,
+                                    control: .choice(EspressUIconStyle.allCases.map { SettingsOption(id: $0.rawValue, title: $0.title) },
+                                                     values.string(EspressUIconStyle.key, EspressUIconStyle.boxArt.rawValue))))
 
         let shaders: [SettingsItem] = [
             SettingsItem(id: "shader.async", title: loc("Compile shaders in the background"),
