@@ -825,6 +825,11 @@ class GameManager: ObservableObject {
         let romsPath = documentsPath.appendingPathComponent(romsDirectory)
         try? fileManager.createDirectory(at: romsPath, withIntermediateDirectories: true)
 
+        if ArchiveExtractor.isArchive(source) {
+            try await importFromArchive(source, romsPath: romsPath)
+            return
+        }
+
         let destination = romsPath.appendingPathComponent(source.lastPathComponent)
 
         if fileManager.fileExists(atPath: destination.path) {
@@ -862,6 +867,46 @@ class GameManager: ObservableObject {
         }.value
 
         await loadGames(showSpinner: games.isEmpty)
+    }
+
+    /// Unpacks a .zip or .7z, finds the game inside it, and moves that into the Roms folder.
+    private func importFromArchive(_ archive: URL, romsPath: URL) async throws {
+        let fileManager = FileManager.default
+        let scratch = romsPath
+            .appendingPathComponent(Self.stagingDirectoryName)
+            .appendingPathComponent("archive-\(UUID().uuidString)", isDirectory: true)
+        try fileManager.createDirectory(at: scratch, withIntermediateDirectories: true)
+
+        importState = .copying(name: archive.lastPathComponent)
+        defer {
+            importState = .idle
+            try? fileManager.removeItem(at: scratch)
+        }
+
+        let baseName = archive.deletingPathExtension().lastPathComponent
+        let found: [ArchiveExtractor.FoundGame] = try await Task.detached(priority: .userInitiated) {
+            try ArchiveExtractor.extract(archive, to: scratch)
+            let games = ArchiveExtractor.findGames(in: scratch, archiveName: baseName)
+            guard !games.isEmpty else { throw ArchiveError.noGame(archive.lastPathComponent) }
+            return games
+        }.value
+
+        var imported = 0
+        for item in found {
+            let destination = romsPath.appendingPathComponent(item.name)
+            if fileManager.fileExists(atPath: destination.path) {
+                let replace = await confirmOverwrite?(destination.lastPathComponent) ?? false
+                guard replace else { continue }
+                try? fileManager.removeItem(at: destination)
+            }
+            do {
+                try fileManager.moveItem(at: item.url, to: destination)
+                imported += 1
+            } catch {
+                throw ROMImportError.copyFailed(error)
+            }
+        }
+        if imported > 0 { await loadGames(showSpinner: games.isEmpty) }
     }
 
     private nonisolated static func stageAndPromoteDirectory(source: URL, destination: URL, stagingPath: URL) throws {

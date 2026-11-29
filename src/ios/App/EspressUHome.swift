@@ -336,7 +336,7 @@ struct EspressUHomeScreen<Lead: View, GameMenu: View>: View {
         }
         .fileImporter(
             isPresented: Binding(get: { importerMode != nil }, set: { if !$0 { importerMode = nil } }),
-            allowedContentTypes: importerPurpose == .gameFolder ? [.folder] : [.folder, .item]
+            allowedContentTypes: [.folder, .item]
         ) { result in
             let mode = importerPurpose
             importerMode = nil
