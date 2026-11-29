@@ -1,0 +1,493 @@
+diff -ruN a/src/ios/App/EspressUHome.swift b/src/ios/App/EspressUHome.swift
+--- a/src/ios/App/EspressUHome.swift	2026-11-29 11:55:01.718111402 +0000
++++ b/src/ios/App/EspressUHome.swift	2026-11-29 11:55:01.758898107 +0000
+@@ -86,6 +86,20 @@
+     @State private var showingNews = false
+     @State private var showingAlbum = false
+     @State private var showingWhatsNew = false
++    @ObservedObject private var pins = EspressUPin.shared
++    @State private var pinPrompt: PinPrompt?
++    @State private var pinText = ""
++    @State private var pinFailed = false
++    @AppStorage(EspressUScreensaverSettings.enabledKey) private var screensaverEnabled = false
++    @AppStorage(EspressUScreensaverSettings.delayKey) private var screensaverDelay = "5"
++    @State private var screensaverShown = false
++    @State private var screensaverStartedAt: Date?
++
++    private enum PinPrompt: Equatable {
++        case create(gameID: String)
++        case unlock(gameID: String)
++        case remove(gameID: String)
++    }
+     @ObservedObject private var folders = EspressUFolders.shared
+     @AppStorage(EspressUFolders.selectedKey) private var selectedFolderId = ""
+     @State private var folderEdit: FolderEdit?
+@@ -367,6 +381,26 @@
+         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: showingAdd)
+         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: optionsGameId)
+         .animation(.spring(response: 0.3, dampingFraction: 0.86), value: showingJIT)
++        .overlay {
++            if screensaverShown {
++                EspressUScreensaverView(games: games, onDismiss: dismissScreensaver)
++                    .transition(.opacity)
++                    .zIndex(100)
++            }
++        }
++        .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in checkIdle() }
++        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
++        .background(
++            Color.clear.alert(pinTitle,
++                              isPresented: Binding(get: { pinPrompt != nil }, set: { if !$0 { pinPrompt = nil } })) {
++                SecureField("PIN", text: $pinText)
++                    .keyboardType(.numberPad)
++                Button("OK") { commitPin() }
++                Button("Cancel", role: .cancel) { pinText = "" }
++            } message: {
++                Text(pinMessage)
++            }
++        )
+         .sheet(isPresented: Binding(get: { showingNews || showingAlbum || showingWhatsNew },
+                                     set: { if !$0 { showingNews = false; showingAlbum = false; showingWhatsNew = false } })) {
+             Group {
+@@ -484,6 +518,107 @@
+         .padding(.bottom, 12)
+     }
+ 
++    // MARK: PIN lock
++
++    /// Every way of starting a game from this screen goes through here.
++    private func requestPlay(_ item: GameMetadata) {
++        guard pins.isLocked(item.id) else {
++            actions.play(item)
++            return
++        }
++        pinText = ""
++        pinFailed = false
++        pinPrompt = .unlock(gameID: item.id)
++    }
++
++    private func togglePin(for item: GameMetadata) {
++        pinText = ""
++        pinFailed = false
++        if pins.isLocked(item.id) {
++            pinPrompt = .remove(gameID: item.id)
++        } else if pins.hasPin {
++            pins.setLocked(item.id, true)
++        } else {
++            pinPrompt = .create(gameID: item.id)
++        }
++    }
++
++    private func commitPin() {
++        let entered = pinText
++        pinText = ""
++        switch pinPrompt {
++        case .create(let id)?:
++            if pins.setPin(entered) { pins.setLocked(id, true) } else { retryPin(.create(gameID: id)) }
++        case .unlock(let id)?:
++            if pins.verify(entered) {
++                if let game = games.first(where: { $0.id == id }) { actions.play(game) }
++            } else {
++                retryPin(.unlock(gameID: id))
++            }
++        case .remove(let id)?:
++            if pins.verify(entered) { pins.setLocked(id, false) } else { retryPin(.remove(gameID: id)) }
++        case nil:
++            break
++        }
++    }
++
++    private func retryPin(_ prompt: PinPrompt) {
++        pinFailed = true
++        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { pinPrompt = prompt }
++    }
++
++    private var pinTitle: String {
++        switch pinPrompt {
++        case .create?: return loc("Set a PIN")
++        case .unlock?: return loc("Enter PIN")
++        case .remove?: return loc("Enter PIN to unlock")
++        case nil: return ""
++        }
++    }
++
++    private var pinMessage: String {
++        if pinFailed {
++            if case .create? = pinPrompt { return loc("A PIN needs 4 to 8 digits.") }
++            return loc("That PIN is not right.")
++        }
++        if case .create? = pinPrompt {
++            return loc("Choose 4 to 8 digits. It is asked before any locked game starts.")
++        }
++        return ""
++    }
++
++    // MARK: Screensaver
++
++    private func checkIdle() {
++        EspressUActivityMonitor.shared.install()
++        let atHome = gameManager.emulationState == .idle
++        guard screensaverEnabled, atHome else {
++            UIApplication.shared.isIdleTimerDisabled = false
++            if screensaverShown { screensaverShown = false }
++            return
++        }
++        if screensaverShown {
++            if let started = screensaverStartedAt, Date().timeIntervalSince(started) > 600 {
++                UIApplication.shared.isIdleTimerDisabled = false
++            }
++            return
++        }
++        UIApplication.shared.isIdleTimerDisabled = true
++        let delay = Double(Int(screensaverDelay) ?? 5) * 60
++        let busy = showingAdd || showingJIT || showingNews || showingAlbum || showingWhatsNew
++            || pinPrompt != nil || folderEdit != nil
++        if !busy && Date().timeIntervalSince(EspressUActivityMonitor.shared.lastActivity) >= delay {
++            screensaverStartedAt = Date()
++            withAnimation(.easeInOut(duration: 0.8)) { screensaverShown = true }
++        }
++    }
++
++    private func dismissScreensaver() {
++        EspressUActivityMonitor.shared.poke()
++        UIApplication.shared.isIdleTimerDisabled = screensaverEnabled
++        withAnimation(.easeInOut(duration: 0.4)) { screensaverShown = false }
++    }
++
+     private func playTimeText(for gameID: String) -> String {
+         guard let entry = playStats.entry(for: gameID) else { return loc("Not played yet") }
+         var parts: [String] = []
+@@ -578,7 +713,7 @@
+                     Button { openOptions(active) } label: {
+                         Label(loc("Options"), systemImage: "ellipsis.circle")
+                     }
+-                    Button { actions.play(active) } label: {
++                    Button { requestPlay(active) } label: {
+                         Label(loc("Start"), systemImage: "play.circle.fill")
+                     }
+                 }
+@@ -710,7 +845,7 @@
+                     }
+                     .buttonStyle(.plain)
+                     .accessibilityLabel(game.isFavorite ? loc("Remove from favourites") : loc("Add to favourites"))
+-                    Button { actions.play(game) } label: {
++                    Button { requestPlay(game) } label: {
+                         HStack(spacing: 6) {
+                             if pad.showsFocus {
+                                 Image(systemName: pad.confirmSymbol)
+@@ -758,7 +893,7 @@
+                             Button {
+                                 if isActive {
+                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
+-                                    actions.play(item)
++                                    requestPlay(item)
+                                 } else {
+                                     EspressUHaptics.select()
+                                     withAnimation(.snappy(duration: 0.25)) {
+@@ -769,6 +904,17 @@
+                             } label: {
+                                 EspressUCover(game: item, radius: 3)
+                                     .frame(width: tile, height: tile)
++                                    .overlay(alignment: .bottomTrailing) {
++                                        if pins.isLocked(item.id) {
++                                            Image(systemName: "lock.fill")
++                                                .font(.system(size: 13, weight: .bold))
++                                                .foregroundColor(.white)
++                                                .padding(7)
++                                                .background(Circle().fill(Color.black.opacity(0.65)))
++                                                .padding(6)
++                                                .accessibilityLabel(loc("Locked with a PIN"))
++                                        }
++                                    }
+                                     .overlay(
+                                         RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                             .strokeBorder(ring, lineWidth: 4)
+@@ -793,7 +939,7 @@
+                                                  shape: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                             .id(item.id)
+                             .contextMenu {
+-                                Button { actions.play(item) } label: { Label("Start", systemImage: "play.fill") }
++                                Button { requestPlay(item) } label: { Label("Start", systemImage: "play.fill") }
+                                 Button { actions.toggleFavorite(item) } label: {
+                                     Label(item.isFavorite ? loc("Remove from favourites") : loc("Add to favourites"),
+                                           systemImage: item.isFavorite ? "heart.slash" : "heart")
+@@ -811,6 +957,10 @@
+                                         folderEdit = .new(gameID: item.id)
+                                     } label: { Label("New folder…", systemImage: "folder.badge.plus") }
+                                 } label: { Label("Folders", systemImage: "folder") }
++                                Button { togglePin(for: item) } label: {
++                                    Label(pins.isLocked(item.id) ? loc("Remove PIN lock") : loc("Require PIN"),
++                                          systemImage: pins.isLocked(item.id) ? "lock.open" : "lock")
++                                }
+                             }
+                             .accessibilityLabel(loc(item.cardName.name))
+                             .accessibilityHint(isActive ? loc("Starts the game.") : loc("Selects the game. Tap again to start."))
+@@ -870,7 +1020,7 @@
+                     Button {
+                         if isSelected {
+                             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+-                            actions.play(item)
++                            requestPlay(item)
+                         } else {
+                             // First tap selects (the backdrop follows), second tap starts.
+                             EspressUHaptics.select()
+@@ -923,7 +1073,7 @@
+                     .offset(y: gridAppeared ? 0 : 16)
+                     .animation(.spring(response: 0.45, dampingFraction: 0.85).delay(min(Double(index), 8) * 0.03), value: gridAppeared)
+                     .contextMenu {
+-                        Button { actions.play(item) } label: { Label("Start", systemImage: "play.fill") }
++                        Button { requestPlay(item) } label: { Label("Start", systemImage: "play.fill") }
+                         Button { actions.toggleFavorite(item) } label: {
+                             Label(item.isFavorite ? loc("Remove from favourites") : loc("Add to favourites"),
+                                   systemImage: item.isFavorite ? "heart.slash" : "heart")
+@@ -992,7 +1142,7 @@
+     private func phoneResumeCard(_ item: GameMetadata) -> some View {
+         Button {
+             UIImpactFeedbackGenerator(style: .light).impactOccurred()
+-            actions.play(item)
++            requestPlay(item)
+         } label: {
+             HStack(spacing: 14) {
+                 EspressUCover(game: item, radius: 18)
+@@ -1021,7 +1171,7 @@
+         }
+         .buttonStyle(EspressUPressStyle())
+         .contextMenu {
+-            Button { actions.play(item) } label: { Label("Start", systemImage: "play.fill") }
++            Button { requestPlay(item) } label: { Label("Start", systemImage: "play.fill") }
+             Button { actions.toggleFavorite(item) } label: {
+                 Label(item.isFavorite ? loc("Remove from favourites") : loc("Add to favourites"),
+                       systemImage: item.isFavorite ? "heart.slash" : "heart")
+@@ -1152,6 +1302,11 @@
+     }
+ 
+     private func handlePad(_ command: ControllerMenuCommand) {
++        EspressUActivityMonitor.shared.poke()
++        if screensaverShown {
++            dismissScreensaver()
++            return
++        }
+         cemu_bridge_log_checkpoint("Pad: \(command) add=\(showingAdd) bar=\(barFocus.map(String.init) ?? "-") selected=\(selectedId ?? "-") games=\(games.count) presented=\(ControllerMenuInput.somethingPresented)")
+         if ControllerMenuInput.somethingPresented {
+             ControllerScreenCursor.shared.handle(command)
+@@ -1200,7 +1355,7 @@
+         case .down:
+             enterBar()
+         case .confirm:
+-            if let game = selectedGame { actions.play(game) } else { bringToCenter(center) }
++            if let game = selectedGame { requestPlay(game) } else { bringToCenter(center) }
+         case .alternate, .select:
+             if let centerGame { actions.toggleFavorite(centerGame) }
+         case .back:
+@@ -1302,7 +1457,7 @@
+ 
+     private func optionRows(_ game: GameMetadata) -> [OptionRow] {
+         [
+-            OptionRow(id: "play", title: loc("Play"), systemImage: "play.fill") { actions.play(game) },
++            OptionRow(id: "play", title: loc("Play"), systemImage: "play.fill") { requestPlay(game) },
+             OptionRow(id: "favourite", title: game.isFavorite ? loc("Remove from favourites") : loc("Add to favourites"),
+                       systemImage: game.isFavorite ? "heart.slash" : "heart") { actions.toggleFavorite(game) },
+             OptionRow(id: "page", title: loc("Game page"), systemImage: "info.circle", opensScreen: true) { actions.openGamePage(game) },
+diff -ruN a/src/ios/App/EspressUPin.swift b/src/ios/App/EspressUPin.swift
+--- a/src/ios/App/EspressUPin.swift	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ios/App/EspressUPin.swift	2026-11-29 11:55:01.759028657 +0000
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: MPL-2.0
++
++import SwiftUI
++import CryptoKit
++
++/// A PIN that is asked before chosen games start. It is a convenience lock, such as keeping a younger
++/// sibling out of a game, and not strong security: only a salted hash is kept, in the app's settings.
++@MainActor
++final class EspressUPin: ObservableObject {
++    static let shared = EspressUPin()
++
++    private static let lockedKey = "espressu.pin.lockedGames"
++    private static let hashKey = "espressu.pin.hash"
++    private static let saltKey = "espressu.pin.salt"
++
++    @Published private(set) var lockedIDs: Set<String>
++
++    private init() {
++        lockedIDs = Set(UserDefaults.standard.stringArray(forKey: Self.lockedKey) ?? [])
++    }
++
++    var hasPin: Bool { UserDefaults.standard.string(forKey: Self.hashKey) != nil }
++
++    func isLocked(_ gameID: String) -> Bool { lockedIDs.contains(gameID) }
++
++    static func isValidFormat(_ pin: String) -> Bool {
++        (4...8).contains(pin.count) && pin.allSatisfy { ("0"..."9").contains($0) }
++    }
++
++    @discardableResult
++    func setPin(_ pin: String) -> Bool {
++        guard Self.isValidFormat(pin) else { return false }
++        let salt = UUID().uuidString
++        UserDefaults.standard.set(salt, forKey: Self.saltKey)
++        UserDefaults.standard.set(Self.hash(pin, salt: salt), forKey: Self.hashKey)
++        return true
++    }
++
++    func verify(_ pin: String) -> Bool {
++        guard let stored = UserDefaults.standard.string(forKey: Self.hashKey),
++              let salt = UserDefaults.standard.string(forKey: Self.saltKey) else { return false }
++        return Self.hash(pin, salt: salt) == stored
++    }
++
++    func setLocked(_ gameID: String, _ locked: Bool) {
++        if locked { lockedIDs.insert(gameID) } else { lockedIDs.remove(gameID) }
++        UserDefaults.standard.set(Array(lockedIDs), forKey: Self.lockedKey)
++    }
++
++    private static func hash(_ pin: String, salt: String) -> String {
++        SHA256.hash(data: Data((salt + pin).utf8)).map { String(format: "%02x", $0) }.joined()
++    }
++}
+diff -ruN a/src/ios/App/EspressUScreensaver.swift b/src/ios/App/EspressUScreensaver.swift
+--- a/src/ios/App/EspressUScreensaver.swift	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ios/App/EspressUScreensaver.swift	2026-11-29 11:55:01.759051332 +0000
+@@ -0,0 +1,122 @@
++// SPDX-License-Identifier: MPL-2.0
++
++import SwiftUI
++import UIKit
++
++enum EspressUScreensaverSettings {
++    static let enabledKey = "espressu.screensaver.enabled"
++    static let delayKey = "espressu.screensaver.delay"
++}
++
++/// Remembers when the screen was last touched, without getting in the way of SwiftUI's own gestures.
++final class EspressUActivityMonitor: NSObject, UIGestureRecognizerDelegate {
++    static let shared = EspressUActivityMonitor()
++
++    private(set) var lastActivity = Date()
++    private var installed = false
++
++    func poke() { lastActivity = Date() }
++
++    func install() {
++        guard !installed else { return }
++        let window = UIApplication.shared.connectedScenes
++            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
++            .first
++        guard let window else { return }
++        let recognizer = UILongPressGestureRecognizer(target: self, action: #selector(touched))
++        recognizer.minimumPressDuration = 0
++        recognizer.cancelsTouchesInView = false
++        recognizer.delaysTouchesBegan = false
++        recognizer.delaysTouchesEnded = false
++        recognizer.delegate = self
++        window.addGestureRecognizer(recognizer)
++        installed = true
++    }
++
++    @objc private func touched() { lastActivity = Date() }
++
++    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
++                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
++}
++
++/// Shows one game at a time with its play time, most played first. Any tap closes it.
++struct EspressUScreensaverView: View {
++    let games: [GameMetadata]
++    var onDismiss: () -> Void
++
++    @ObservedObject private var stats = LibraryPlayStats.shared
++    @State private var index = 0
++    @State private var drift = false
++    private let ticker = Timer.publish(every: 7, on: .main, in: .common).autoconnect()
++
++    private func seconds(_ game: GameMetadata) -> Double { stats.entry(for: game.id)?.seconds ?? 0 }
++
++    private var ranked: [GameMetadata] {
++        games.sorted { seconds($0) > seconds($1) }
++    }
++
++    var body: some View {
++        GeometryReader { geo in
++            let side = min(geo.size.width, geo.size.height) * 0.42
++            ZStack {
++                Color.black.ignoresSafeArea()
++                let list = ranked
++                if list.isEmpty {
++                    Text("No games yet")
++                        .font(.title3)
++                        .foregroundColor(.white.opacity(0.7))
++                } else {
++                    let position = index % list.count
++                    let game = list[position]
++                    VStack(spacing: 14) {
++                        EspressUCover(game: game, radius: 6)
++                            .frame(width: side, height: side)
++                        Text(loc(game.cardName.name))
++                            .font(.title2.bold())
++                            .multilineTextAlignment(.center)
++                            .lineLimit(2)
++                        Text(Self.playTime(seconds(game), launches: stats.entry(for: game.id)?.count ?? 0))
++                            .font(.title3)
++                            .foregroundColor(.white.opacity(0.75))
++                        Text("\(position + 1) of \(list.count)")
++                            .font(.footnote.weight(.semibold))
++                            .foregroundColor(.white.opacity(0.5))
++                            .monospacedDigit()
++                    }
++                    .foregroundColor(.white.opacity(0.9))
++                    .padding(.horizontal, 24)
++                    .id(game.id)
++                    .transition(.opacity)
++                    .offset(x: drift ? 28 : -28, y: drift ? 18 : -18)
++                }
++            }
++            .frame(width: geo.size.width, height: geo.size.height)
++        }
++        .contentShape(Rectangle())
++        .onTapGesture { onDismiss() }
++        .onAppear {
++            withAnimation(.easeInOut(duration: 24).repeatForever(autoreverses: true)) { drift = true }
++        }
++        .onReceive(ticker) { _ in
++            withAnimation(.easeInOut(duration: 1.2)) { index += 1 }
++        }
++        .statusBarHidden(true)
++        .accessibilityElement(children: .combine)
++        .accessibilityAddTraits(.isButton)
++        .accessibilityHint(loc("Closes the screensaver."))
++    }
++
++    private static func playTime(_ seconds: Double, launches: Int) -> String {
++        let minutes = Int(seconds / 60)
++        var parts: [String] = []
++        if minutes >= 60 {
++            parts.append("\(minutes / 60)h \(minutes % 60)m " + loc("played"))
++        } else if minutes >= 1 {
++            parts.append("\(minutes)m " + loc("played"))
++        } else {
++            parts.append(loc("No play time yet"))
++        }
++        if launches > 0 { parts.append(launches == 1 ? loc("1 launch") : "\(launches) " + loc("launches")) }
++        return parts.joined(separator: "  ·  ")
++    }
++}
+diff -ruN a/src/ios/App/Settings/EspressUSettingsContent.swift b/src/ios/App/Settings/EspressUSettingsContent.swift
+--- a/src/ios/App/Settings/EspressUSettingsContent.swift	2026-11-29 11:55:01.719213496 +0000
++++ b/src/ios/App/Settings/EspressUSettingsContent.swift	2026-11-29 11:55:01.757646101 +0000
+@@ -437,6 +437,16 @@
+             SettingsItem(id: "sys.intro", title: loc("Play the launch intro"),
+                          detail: loc("The short animation shown when EspressU opens."),
+                          control: .toggle(values.bool("espressu.showLaunchIntro", true))),
++            SettingsItem(id: "sys.screensaver", title: loc("Screensaver"),
++                         detail: loc("After a while with no touches, shows each game's play time one at a time. While it is on, the screen stays awake when EspressU is open and idle, and goes back to normal 10 minutes after the screensaver starts."),
++                         control: .toggle(values.bool(EspressUScreensaverSettings.enabledKey, false))),
++            SettingsItem(id: "sys.screensaverDelay", title: loc("Screensaver starts after"),
++                         detail: loc("How long EspressU has to sit idle on the home screen."),
++                         control: .choice([SettingsOption(id: "1", title: loc("1 minute")),
++                                           SettingsOption(id: "2", title: loc("2 minutes")),
++                                           SettingsOption(id: "5", title: loc("5 minutes")),
++                                           SettingsOption(id: "10", title: loc("10 minutes"))],
++                                          values.string(EspressUScreensaverSettings.delayKey, "5"))),
+         ]
+ 
+         let language: [SettingsItem] = [
