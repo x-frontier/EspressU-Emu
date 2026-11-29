@@ -17,7 +17,7 @@ enum NotificationSettings {
     static let defaultControllerBattery = false
 
     static let shaderCompilingKey = "espressu.notification.shaderCompiling"
-    static let defaultShaderCompiling = true
+    static let defaultShaderCompiling = false
 
     static let friendsKey = "espressu.notification.friends"
     static let defaultFriends = true
