@@ -2,6 +2,12 @@
 {
   "items": [
     {
+      "id": "2026-11-29-testing-update",
+      "date": "29 Nov 2026",
+      "title": "Testing Available Earlier Than Expected!",
+      "body": "Good news! I can now install and test EspressU+ earlier than originally expected. However, Since Enterprise Certificates are being used to test this app, I cannot gurantee the app can be tested all the time so expect some bugs. This means development and testing can continue as normal, and new features can be tested sooner. Thank you for your patience!"
+    },
+    {
       "id": "2026-11-28-testing",
       "date": "28 Nov 2026",
       "title": "Temporary Testing Delay",
