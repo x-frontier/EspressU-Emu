@@ -1,0 +1,304 @@
+diff -ruN a/src/ios/App/EspressUDeck.swift b/src/ios/App/EspressUDeck.swift
+--- a/src/ios/App/EspressUDeck.swift	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ios/App/EspressUDeck.swift	2026-11-30 07:14:24.743412184 +0000
+@@ -0,0 +1,43 @@
++// SPDX-License-Identifier: MPL-2.0
++
++import SwiftUI
++
++/// Games pinned for one-tap starting, in the order they were pinned.
++@MainActor
++final class EspressUDeck: ObservableObject {
++    static let shared = EspressUDeck()
++    static let maxCount = 5
++    private static let key = "espressu.deck.ids"
++
++    @Published private(set) var ids: [String]
++
++    private init() {
++        ids = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
++    }
++
++    var isFull: Bool { ids.count >= Self.maxCount }
++
++    func isPinned(_ id: String) -> Bool { ids.contains(id) }
++
++    /// Pins or unpins. Returns false only when the deck is full and the game was not pinned.
++    @discardableResult
++    func toggle(_ id: String) -> Bool {
++        if let index = ids.firstIndex(of: id) {
++            ids.remove(at: index)
++        } else {
++            guard !isFull else { return false }
++            ids.append(id)
++        }
++        save()
++        return true
++    }
++
++    func remove(_ id: String) {
++        ids.removeAll { $0 == id }
++        save()
++    }
++
++    private func save() {
++        UserDefaults.standard.set(ids, forKey: Self.key)
++    }
++}
+diff -ruN a/src/ios/App/EspressUHome.swift b/src/ios/App/EspressUHome.swift
+--- a/src/ios/App/EspressUHome.swift	2026-11-30 07:14:24.697867343 +0000
++++ b/src/ios/App/EspressUHome.swift	2026-11-30 07:14:24.743229697 +0000
+@@ -87,6 +87,7 @@
+     @State private var showingAlbum = false
+     @State private var showingWhatsNew = false
+     @ObservedObject private var pins = EspressUPin.shared
++    @ObservedObject private var deck = EspressUDeck.shared
+     @State private var pinPrompt: PinPrompt?
+     @State private var pinText = ""
+     @State private var pinFailed = false
+@@ -231,6 +232,7 @@
+             } else {
+                 EspressUBackground()
+             }
++            EspressUSeasonalBackground()
+             ambientBackdrop
+ 
+             VStack(spacing: 0) {
+@@ -961,6 +963,13 @@
+                                     Label(pins.isLocked(item.id) ? loc("Remove PIN lock") : loc("Require PIN"),
+                                           systemImage: pins.isLocked(item.id) ? "lock.open" : "lock")
+                                 }
++                                Button {
++                                    if !deck.toggle(item.id) { UINotificationFeedbackGenerator().notificationOccurred(.warning) }
++                                } label: {
++                                    Label(deck.isPinned(item.id) ? loc("Unpin from deck") : loc("Pin to deck"),
++                                          systemImage: deck.isPinned(item.id) ? "pin.slash" : "pin")
++                                }
++                                .disabled(!deck.isPinned(item.id) && deck.isFull)
+                             }
+                             .accessibilityLabel(loc(item.cardName.name))
+                             .accessibilityHint(isActive ? loc("Starts the game.") : loc("Selects the game. Tap again to start."))
+@@ -983,12 +992,51 @@
+                 }
+             }
+ 
++            deckStrip
+ 
+             Spacer(minLength: 0)
+         }
+         .frame(width: size.width, height: size.height - reserve, alignment: .leading)
+     }
+ 
++    /// Up to five games pinned from their long-press menu, one tap from starting.
++    @ViewBuilder private var deckStrip: some View {
++        let pinned = deck.ids.compactMap { id in gameManager.games.first(where: { $0.id == id }) }
++        if !pinned.isEmpty, !(isPhone && verticalSizeClass == .compact) {
++            HStack(spacing: 10) {
++                Image(systemName: "pin.fill")
++                    .font(.system(size: 13, weight: .semibold))
++                    .foregroundColor(EspressUTheme.brownMid)
++                    .accessibilityHidden(true)
++                ForEach(pinned, id: \.id) { game in
++                    Button { requestPlay(game) } label: {
++                        EspressUCover(game: game, radius: 6)
++                            .frame(width: 46, height: 46)
++                            .overlay(alignment: .bottomTrailing) {
++                                if pins.isLocked(game.id) {
++                                    Image(systemName: "lock.fill")
++                                        .font(.system(size: 9, weight: .bold))
++                                        .foregroundColor(.white)
++                                        .padding(3)
++                                        .background(Circle().fill(Color.black.opacity(0.65)))
++                                }
++                            }
++                    }
++                    .buttonStyle(EspressUPressStyle())
++                    .contextMenu {
++                        Button { requestPlay(game) } label: { Label("Start", systemImage: "play.fill") }
++                        Button(role: .destructive) { deck.remove(game.id) } label: {
++                            Label("Unpin from deck", systemImage: "pin.slash")
++                        }
++                    }
++                    .accessibilityLabel(locf("Start %@", game.cardName.name))
++                }
++                Spacer(minLength: 0)
++            }
++            .padding(.horizontal, isPhone ? 16 : 40)
++        }
++    }
++
+     /// The carousel needs more width than a phone has, so phones get a plain two-column grid.
+     /// Tap starts the game, long press opens favourite and options, and pulling the list down
+     /// from the top opens search (there is no search button on phones).
+diff -ruN a/src/ios/App/EspressUSeason.swift b/src/ios/App/EspressUSeason.swift
+--- a/src/ios/App/EspressUSeason.swift	1970-01-01 00:00:00.000000000 +0000
++++ b/src/ios/App/EspressUSeason.swift	2026-11-30 07:14:24.743437874 +0000
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: MPL-2.0
++
++import SwiftUI
++
++enum EspressUSeason: String, CaseIterable {
++    case winter, spring, summer, autumn
++
++    static let enabledKey = "espressu.season.enabled"
++    static let choiceKey = "espressu.season.choice"
++
++    var title: String {
++        switch self {
++        case .winter: return loc("Winter")
++        case .spring: return loc("Spring")
++        case .summer: return loc("Summer")
++        case .autumn: return loc("Autumn")
++        }
++    }
++
++    /// By calendar month, for the northern hemisphere.
++    static func automatic(on date: Date = Date(), calendar: Calendar = .current) -> EspressUSeason {
++        switch calendar.component(.month, from: date) {
++        case 12, 1, 2: return .winter
++        case 3, 4, 5: return .spring
++        case 6, 7, 8: return .summer
++        default: return .autumn
++        }
++    }
++
++    static func resolve(choice: String) -> EspressUSeason {
++        EspressUSeason(rawValue: choice) ?? automatic()
++    }
++}
++
++/// Soft seasonal scenery behind the home screen: snow, blossom, sun rays or falling leaves.
++/// Off by default. Still when Reduce Motion or Low Power Mode is on.
++struct EspressUSeasonalBackground: View {
++    @AppStorage(EspressUSeason.enabledKey) private var enabled = false
++    @AppStorage(EspressUSeason.choiceKey) private var choice = "auto"
++    @Environment(\.accessibilityReduceMotion) private var reduceMotion
++    @Environment(\.colorScheme) private var scheme
++
++    var body: some View {
++        if enabled {
++            let season = EspressUSeason.resolve(choice: choice)
++            Group {
++                if reduceMotion || ProcessInfo.processInfo.isLowPowerModeEnabled {
++                    Canvas { context, size in
++                        draw(season, context: context, size: size, time: 0)
++                    }
++                } else {
++                    TimelineView(.animation) { timeline in
++                        Canvas { context, size in
++                            draw(season, context: context, size: size,
++                                 time: timeline.date.timeIntervalSinceReferenceDate)
++                        }
++                    }
++                }
++            }
++            .ignoresSafeArea()
++            .allowsHitTesting(false)
++            .accessibilityHidden(true)
++        }
++    }
++
++    // A repeatable pseudo-random number from 0 to 1 for particle `i`.
++    private func random(_ i: Int, _ salt: Double) -> Double {
++        let x = sin(Double(i) * 12.9898 + salt * 78.233) * 43758.5453
++        return x - floor(x)
++    }
++
++    private func draw(_ season: EspressUSeason, context: GraphicsContext, size: CGSize, time: Double) {
++        switch season {
++        case .winter: drawFalling(context, size, time, count: 70, speed: 18...52, radius: 1.5...4.5, sway: 18, spin: false) { i in
++            scheme == .dark ? Color.white.opacity(0.5 + random(i, 6) * 0.4)
++                            : Color(red: 0.62, green: 0.72, blue: 0.88).opacity(0.55 + random(i, 6) * 0.35)
++        }
++        case .spring: drawFalling(context, size, time, count: 36, speed: 22...48, radius: 4...7, sway: 32, spin: true) { i in
++            Color(red: 1.0, green: 0.70 + random(i, 7) * 0.12, blue: 0.80).opacity(0.65)
++        }
++        case .autumn: drawLeaves(context, size, time)
++        case .summer: drawSun(context, size, time)
++        }
++    }
++
++    /// Round flakes and petals that fall, sway, and wrap round at the bottom.
++    private func drawFalling(_ context: GraphicsContext, _ size: CGSize, _ time: Double, count: Int,
++                             speed: ClosedRange<Double>, radius: ClosedRange<Double>, sway: Double, spin: Bool,
++                             color: (Int) -> Color) {
++        for i in 0..<count {
++            let x0 = random(i, 1) * size.width
++            let v = speed.lowerBound + random(i, 2) * (speed.upperBound - speed.lowerBound)
++            let r = radius.lowerBound + random(i, 3) * (radius.upperBound - radius.lowerBound)
++            let phase = random(i, 4) * .pi * 2
++            let span = size.height + 40
++            let y = (random(i, 5) * span + time * v).truncatingRemainder(dividingBy: span) - 20
++            let x = x0 + sin(time * 0.6 + phase) * sway
++            var layer = context
++            layer.translateBy(x: x, y: y)
++            if spin { layer.rotate(by: .radians(time * (0.4 + random(i, 8)) + phase)) }
++            let rect = spin ? CGRect(x: -r, y: -r * 0.55, width: r * 2, height: r * 1.1)
++                            : CGRect(x: -r, y: -r, width: r * 2, height: r * 2)
++            layer.fill(Path(ellipseIn: rect), with: .color(color(i)))
++        }
++    }
++
++    private func drawLeaves(_ context: GraphicsContext, _ size: CGSize, _ time: Double) {
++        let palette: [Color] = [
++            Color(red: 0.92, green: 0.45, blue: 0.12), Color(red: 0.78, green: 0.22, blue: 0.12),
++            Color(red: 0.95, green: 0.68, blue: 0.15), Color(red: 0.55, green: 0.33, blue: 0.16),
++        ]
++        for i in 0..<28 {
++            let x0 = random(i, 1) * size.width
++            let v = 30 + random(i, 2) * 40
++            let s = 7 + random(i, 3) * 7
++            let phase = random(i, 4) * .pi * 2
++            let span = size.height + 50
++            let y = (random(i, 5) * span + time * v).truncatingRemainder(dividingBy: span) - 25
++            let x = x0 + sin(time * 0.5 + phase) * 42
++            var layer = context
++            layer.translateBy(x: x, y: y)
++            layer.rotate(by: .radians(sin(time * 0.8 + phase) * 1.1 + phase))
++            var leaf = Path()
++            leaf.move(to: CGPoint(x: 0, y: -s))
++            leaf.addQuadCurve(to: CGPoint(x: 0, y: s), control: CGPoint(x: s * 0.95, y: 0))
++            leaf.addQuadCurve(to: CGPoint(x: 0, y: -s), control: CGPoint(x: -s * 0.95, y: 0))
++            layer.fill(leaf, with: .color(palette[i % palette.count].opacity(0.8)))
++        }
++    }
++
++    /// A warm glow and slowly turning rays from the top right.
++    private func drawSun(_ context: GraphicsContext, _ size: CGSize, _ time: Double) {
++        let reach = max(size.width, size.height)
++        let centre = CGPoint(x: size.width * 0.82, y: -size.height * 0.03)
++        for k in 0..<14 {
++            let angle = Double(k) / 14 * .pi * 2 + time * 0.04
++            var ray = Path()
++            ray.move(to: centre)
++            ray.addLine(to: CGPoint(x: centre.x + cos(angle - 0.06) * reach, y: centre.y + sin(angle - 0.06) * reach))
++            ray.addLine(to: CGPoint(x: centre.x + cos(angle + 0.06) * reach, y: centre.y + sin(angle + 0.06) * reach))
++            ray.closeSubpath()
++            context.fill(ray, with: .color(Color.yellow.opacity(scheme == .dark ? 0.06 : 0.10)))
++        }
++        let radius = min(size.width, size.height) * 0.42
++        let glow = Path(ellipseIn: CGRect(x: centre.x - radius, y: centre.y - radius, width: radius * 2, height: radius * 2))
++        context.fill(glow, with: .radialGradient(
++            Gradient(colors: [Color.yellow.opacity(0.55), Color.orange.opacity(0.20), .clear]),
++            center: centre, startRadius: 0, endRadius: radius))
++    }
++}
+diff -ruN a/src/ios/App/Settings/EspressUSettingsContent.swift b/src/ios/App/Settings/EspressUSettingsContent.swift
+--- a/src/ios/App/Settings/EspressUSettingsContent.swift	2026-11-30 07:14:24.699611321 +0000
++++ b/src/ios/App/Settings/EspressUSettingsContent.swift	2026-11-30 07:14:24.742253613 +0000
+@@ -451,6 +451,14 @@
+                                            SettingsOption(id: "5", title: loc("5 minutes")),
+                                            SettingsOption(id: "10", title: loc("10 minutes"))],
+                                           values.string(EspressUScreensaverSettings.delayKey, "5"))),
++            SettingsItem(id: "sys.season", title: loc("Seasonal background"),
++                         detail: loc("Snow in winter, blossom in spring, sunshine in summer and falling leaves in autumn, drifting behind the home screen. Off by default. It pauses itself with Reduce Motion or Low Power Mode."),
++                         control: .toggle(values.bool(EspressUSeason.enabledKey, false))),
++            SettingsItem(id: "sys.seasonChoice", title: loc("Season"),
++                         detail: loc("Automatic follows the calendar for the northern hemisphere. In the southern hemisphere, pick the season you are in."),
++                         control: .choice([SettingsOption(id: "auto", title: loc("Automatic"))]
++                                          + EspressUSeason.allCases.map { SettingsOption(id: $0.rawValue, title: $0.title) },
++                                          values.string(EspressUSeason.choiceKey, "auto"))),
+         ]
+ 
+         let language: [SettingsItem] = [
